@@ -2,5 +2,13 @@
   "name": "@nomad/server",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "ws": "^8.23.1",
+    "y-websocket": "^2.1.0",
+    "yjs": "^13.6.33"
+  },
+  "scripts": {
+    "start": "node src/index.ts"
+  }
 }
