@@ -1,0 +1,42 @@
+'use client'
+
+import { useEffect, useRef } from 'react'
+import { EditorState } from '@codemirror/state'
+import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import { defaultKeymap, indentWithTab } from '@codemirror/commands'
+import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { javascript } from '@codemirror/lang-javascript'
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
+import type * as Y from 'yjs'
+import type { Awareness } from 'y-protocols/awareness'
+
+type Props = { text: Y.Text; awareness: Awareness; path: string }
+
+export default function Editor({ text, awareness, path }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const view = new EditorView({
+      parent: host.current!,
+      state: EditorState.create({
+        doc: text.toString(),
+        extensions: [
+          lineNumbers(),
+          drawSelection(),
+          highlightActiveLine(),
+          indentOnInput(),
+          bracketMatching(),
+          syntaxHighlighting(defaultHighlightStyle),
+          javascript({ typescript: /\.tsx?$/.test(path), jsx: /\.[jt]sx$/.test(path) }),
+          // No CodeMirror history(): its undo would revert remote edits too. yCollab's undo is local-only.
+          keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
+          yCollab(text, awareness),
+          EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { fontFamily: 'ui-monospace, monospace' } }, { dark: true }),
+        ],
+      }),
+    })
+    return () => view.destroy()
+  }, [text, awareness, path])
+
+  return <div className="editor-host" ref={host} />
+}
