@@ -34,7 +34,20 @@ The workspace component is loaded with `next/dynamic` and `ssr: false`. The `Y.D
 
 The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. The log is rewritten as a single snapshot when the room is loaded and when its last client disconnects. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
 
+## Offline persistence
+
+Each browser keeps a full copy of the project in IndexedDB through `y-indexeddb`, in a database named `nomad:<room>`. Every local transaction is written there as it happens. When the page loads, the IndexedDB copy and the relay's state are both just Yjs updates, so they merge regardless of which arrives first. Edits made while offline are in IndexedDB, and on reconnect the WebSocket provider exchanges state vectors with the relay and sends only what the other side is missing.
+
+The provider also listens for the browser's `offline` and `online` events and disconnects or reconnects immediately. Otherwise a socket can stay half-open for a long time after the network drops, and the UI would claim to be connected.
+
+The workspace isn't shown until the IndexedDB copy has loaded, so nobody types into a view that's missing their own earlier offline edits.
+
+`e2e/offline.spec.ts` covers the full flow: user A goes offline and edits while user B keeps editing; A reloads with the relay still unreachable (only IndexedDB can bring the edit back), edits again, then reconnects; both end with identical text containing every edit.
+
 ## Known limitations
+
+- Loading the page while the machine is fully offline needs the app shell cached by a service worker, which isn't there yet. An already-open tab keeps working offline and a reload works as soon as the Next.js server is reachable, even if the relay isn't.
+- IndexedDB writes are asynchronous. Closing the tab within a few milliseconds of a keystroke can drop that keystroke from the local copy if the tab is also offline.
 
 - No rename or delete for files yet.
 - The relay has no authentication: anyone who can reach it can read and write any room.

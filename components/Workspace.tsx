@@ -15,19 +15,26 @@ export default function Workspace() {
   const [status, setStatus] = useState('connecting')
 
   useEffect(() => {
-    const room = new URLSearchParams(location.search).get('project') || 'demo'
-    const url = process.env.NEXT_PUBLIC_RELAY_URL ?? `ws://${location.hostname}:1234`
+    const params = new URLSearchParams(location.search)
+    const room = params.get('project') || 'demo'
+    const url = params.get('relay') || process.env.NEXT_PUBLIC_RELAY_URL || `ws://${location.hostname}:1234`
     const p = openProject({ url, room })
+    let alive = true
     const filesMap = filesOf(p.doc)
     // Paths are only set at creation, so a shallow observer is enough (observeDeep would fire per keystroke).
     const refresh = () => setFiles(listFiles(p.doc))
     const onStatus = (e: { status: string }) => setStatus(e.status)
     filesMap.observe(refresh)
     p.provider.on('status', onStatus)
-    refresh()
     setRoom(room)
-    setProject(p)
+    // Show the editor only once local edits from earlier sessions are loaded, so nobody types onto a stale view.
+    p.whenLocalLoaded.then(() => {
+      if (!alive) return
+      refresh()
+      setProject(p)
+    })
     return () => {
+      alive = false
       filesMap.unobserve(refresh)
       p.provider.off('status', onStatus)
       p.destroy()
