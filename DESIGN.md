@@ -26,7 +26,20 @@ New projects get a few starter files. If every client created them on first load
 
 ## Editor binding
 
-The editor is CodeMirror 6, bound to the selected file's `Y.Text` with `y-codemirror.next`. CodeMirror's own `history()` extension is deliberately left out: it records every change to the editor state, including remote ones, so Ctrl+Z would undo other people's typing. Undo goes through the Yjs `UndoManager` that the binding sets up, which tracks only local transactions.
+The editor is CodeMirror 6, bound to the selected file's `Y.Text` with `y-codemirror.next`. CodeMirror's own `history()` extension is deliberately left out: it records every change to the editor state, including remote ones, so Ctrl+Z would undo other people's typing.
+
+## Undo scoping
+
+Every Yjs transaction carries an `origin`. `Y.UndoManager` records a transaction only if its origin is in `trackedOrigins`, so who can undo what comes down to which origins each manager tracks:
+
+- Each open project creates one origin object for the local user (`project.origin`). Programmatic local edits are tagged with it.
+- The CodeMirror binding tags its transactions with its own config object and registers that as a tracked origin while the editor is mounted. It's created inside this browser tab, so it's local too.
+- Remote updates are applied with the WebSocket provider as origin, and IndexedDB loads with the persistence object as origin. Neither is tracked, so they never land on the local undo stack.
+- A default `Y.UndoManager` also tracks the `null` origin. That would pick up any update applied without an origin, so the per-user managers don't track it (`createUndoManager` in `packages/sync/src/undo.ts`).
+
+Undoing an insert deletes exactly the items this user created, wherever they now sit and whatever others typed around or inside them. Undoing a delete re-inserts the deleted items at their original CRDT position. If another user already deleted some of my characters, undo doesn't bring them back, and redo restores only what my undo removed. The undo tests in `packages/sync/test/undo.test.ts` pin these cases down, including a seeded run where four users edit, undo and redo concurrently and still converge.
+
+There's one `UndoManager` per file, kept for the life of the project session, so switching files and back keeps that file's history. Consecutive keystrokes within 500 ms are grouped into one undo step (the `UndoManager` default).
 
 The workspace component is loaded with `next/dynamic` and `ssr: false`. The `Y.Doc` and providers are created inside `useEffect`, so nothing touches `WebSocket` or IndexedDB during server rendering.
 

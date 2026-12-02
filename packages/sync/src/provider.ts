@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { IndexeddbPersistence } from 'y-indexeddb'
-import { seedUpdate } from './project'
+import { fileText, seedUpdate } from './project'
+import { createUndoManager } from './undo'
 
 export type OpenProjectOptions = {
   url: string
@@ -28,14 +29,27 @@ export function openProject({ url, room, WebSocketPolyfill, disableBc, persist =
   win?.addEventListener('offline', goOffline)
   win?.addEventListener('online', goOnline)
 
+  // This user's edits are tagged with `origin`; undo managers track only that origin.
+  const origin = { user: 'local' }
+  // One manager per file, kept across file switches so each file's history survives reopening it.
+  const undoManagers = new Map<string, Y.UndoManager>()
+
   return {
     doc,
     provider,
+    origin,
+    undoManagerFor(fileId: string): Y.UndoManager | undefined {
+      let um = undoManagers.get(fileId)
+      const text = fileText(doc, fileId)
+      if (!um && text) undoManagers.set(fileId, (um = createUndoManager(text, origin)))
+      return um
+    },
     /** Resolves once the IndexedDB copy has been loaded into `doc` (immediately when not persisting). */
     whenLocalLoaded: local ? local.whenSynced.then(() => undefined) : Promise.resolve(),
     destroy() {
       win?.removeEventListener('offline', goOffline)
       win?.removeEventListener('online', goOnline)
+      undoManagers.forEach((um) => um.destroy())
       provider.destroy()
       void local?.destroy()
       doc.destroy()

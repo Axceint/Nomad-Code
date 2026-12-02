@@ -10,9 +10,9 @@ import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 
-type Props = { text: Y.Text; awareness: Awareness; path: string }
+type Props = { text: Y.Text; undoManager: Y.UndoManager; awareness: Awareness; path: string }
 
-export default function Editor({ text, awareness, path }: Props) {
+export default function Editor({ text, undoManager, awareness, path }: Props) {
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -28,9 +28,9 @@ export default function Editor({ text, awareness, path }: Props) {
           bracketMatching(),
           syntaxHighlighting(defaultHighlightStyle),
           javascript({ typescript: /\.tsx?$/.test(path), jsx: /\.[jt]sx$/.test(path) }),
-          // No CodeMirror history(): its undo would revert remote edits too. yCollab's undo is local-only.
+          // No CodeMirror history(): it would undo remote edits too. Undo goes through this user's scoped UndoManager.
           keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
-          yCollab(text, awareness),
+          yCollab(text, awareness, { undoManager }),
           EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { fontFamily: 'ui-monospace, monospace' } }, { dark: true }),
         ],
       }),
@@ -40,7 +40,7 @@ export default function Editor({ text, awareness, path }: Props) {
       // Otherwise others keep seeing our caret in the file we just left.
       awareness.setLocalStateField('cursor', null)
     }
-  }, [text, awareness, path])
+  }, [text, undoManager, awareness, path])
 
   return <div className="editor-host" ref={host} />
 }

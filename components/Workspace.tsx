@@ -73,6 +73,7 @@ export default function Workspace() {
   if (!project) return <p className="loading">Opening project…</p>
 
   const text = current && fileText(project.doc, current.id)
+  const undoManager = current && project.undoManagerFor(current.id)
 
   const newFile = () => {
     const path = window.prompt('New file path', 'src/new-file.ts')?.trim().replace(/^\/+/, '')
@@ -103,10 +104,10 @@ export default function Workspace() {
         <PresenceList peers={peers} files={files} onRename={rename} />
       </nav>
       <main className="editor-pane">
-        {current && text ? (
+        {current && text && undoManager ? (
           <>
             <div className="path">{current.path}</div>
-            <Editor key={current.id} text={text} awareness={project.provider.awareness} path={current.path} />
+            <Editor key={current.id} text={text} undoManager={undoManager} awareness={project.provider.awareness} path={current.path} />
           </>
         ) : (
           <p className="empty">No files yet. Create one with “+ New”.</p>
