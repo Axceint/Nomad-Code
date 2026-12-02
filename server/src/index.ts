@@ -7,8 +7,8 @@ const require = createRequire(import.meta.url)
 const { setupWSConnection, setPersistence } = require('y-websocket/bin/utils')
 const WebSocket = require('ws')
 
-export function startServer({ port = 1234, host = '0.0.0.0', dataDir = './data' } = {}) {
-  setPersistence(filePersistence(dataDir))
+export function startServer({ port = 1234, host = '0.0.0.0', dataDir = './data', compactAfterBytes = 1 << 20 } = {}) {
+  setPersistence(filePersistence(dataDir, { compactAfterBytes }))
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' })
     res.end('nomad relay ok')
@@ -21,5 +21,6 @@ export function startServer({ port = 1234, host = '0.0.0.0', dataDir = './data' 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT ?? 1234)
   const dataDir = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pathname.replace(/^\/(\w:)/, '$1')
-  startServer({ port, dataDir }).then(() => console.log(`relay listening on :${port}, data in ${dataDir}`))
+  const compactAfterBytes = Number(process.env.COMPACT_AFTER_BYTES ?? 1 << 20)
+  startServer({ port, dataDir, compactAfterBytes }).then(() => console.log(`relay listening on :${port}, data in ${dataDir}`))
 }

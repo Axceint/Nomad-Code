@@ -1,61 +1,16 @@
-import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { WebsocketProvider } from 'y-websocket'
 import { readLog } from '../src/persistence.ts'
+import { clients, relayProcess, synced, waitFor } from './helpers'
 
-const PORT = 20000 + Math.floor(Math.random() * 20000)
-const URL = `ws://127.0.0.1:${PORT}`
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nomad-relay-'))
-let server: ChildProcess
+const relay = relayProcess()
+const net = clients(relay.url)
+const client = net.open
 
-function startRelay(): Promise<ChildProcess> {
-  const child = spawn(process.execPath, ['src/index.ts'], {
-    cwd: path.resolve(__dirname, '..'),
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  return new Promise((resolve, reject) => {
-    child.stdout!.on('data', (d) => String(d).includes('listening') && resolve(child))
-    child.on('exit', (code) => reject(new Error(`relay exited ${code}`)))
-  })
-}
-
-function stopRelay(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
-  return new Promise<void>((resolve) => {
-    child.removeAllListeners('exit')
-    child.once('exit', () => resolve())
-    child.kill(signal)
-  })
-}
-
-const providers: WebsocketProvider[] = []
-function client(room: string) {
-  const doc = new Y.Doc()
-  // disableBc: same-process clients must talk through the relay, not BroadcastChannel.
-  const provider = new WebsocketProvider(URL, room, doc, { WebSocketPolyfill: WebSocket as any, disableBc: true })
-  providers.push(provider)
-  return { doc, provider, text: doc.getText('t') }
-}
-
-async function waitFor(cond: () => boolean, ms = 5000) {
-  const start = Date.now()
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('timed out waiting for condition')
-    await new Promise((r) => setTimeout(r, 20))
-  }
-}
-const synced = (p: WebsocketProvider) => waitFor(() => p.synced)
-
-beforeAll(async () => { server = await startRelay() })
-afterEach(() => { while (providers.length) providers.pop()!.destroy() })
-afterAll(async () => {
-  await stopRelay(server)
-  fs.rmSync(dataDir, { recursive: true, force: true })
-})
+beforeAll(() => relay.start())
+afterEach(() => net.destroyAll())
+afterAll(() => relay.dispose())
 
 describe('relay server', () => {
   it('two clients converge on concurrent edits', async () => {
@@ -95,12 +50,12 @@ describe('relay server', () => {
     const a = client('room-persist')
     await synced(a.provider)
     a.text.insert(0, 'durable text')
-    await waitFor(() => fs.readdirSync(dataDir).some((f) => f.endsWith('.ylog')))
+    await waitFor(() => fs.readdirSync(relay.dataDir).some((f) => f.endsWith('.ylog')))
     await new Promise((r) => setTimeout(r, 200)) // let the update reach the relay
 
-    await stopRelay(server, 'SIGKILL') // client still connected: no disconnect compaction, only the log
+    await relay.stop('SIGKILL') // client still connected: no disconnect compaction, only the log
     a.provider.destroy()
-    server = await startRelay()
+    await relay.start()
 
     const fresh = client('room-persist')
     await synced(fresh.provider)
@@ -112,10 +67,10 @@ describe('relay server', () => {
     const a = client('room-compact')
     await synced(a.provider)
     for (let i = 0; i < 20; i++) a.text.insert(i, 'x')
-    const file = path.join(dataDir, Buffer.from('room-compact').toString('base64url') + '.ylog')
+    const file = relay.logFile('room-compact')
     await waitFor(() => readLog(file).length > 1)
 
-    providers.pop()!.destroy()
+    net.providers.pop()!.destroy()
     await waitFor(() => readLog(file).length === 1)
     const doc = new Y.Doc()
     Y.applyUpdate(doc, readLog(file)[0])

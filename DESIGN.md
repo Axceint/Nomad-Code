@@ -45,7 +45,18 @@ The workspace component is loaded with `next/dynamic` and `ssr: false`. The `Y.D
 
 ## Relay persistence
 
-The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. The log is rewritten as a single snapshot when the room is loaded and when its last client disconnects. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
+The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. The log is rewritten as a single snapshot (`Y.encodeStateAsUpdate`) when the room is loaded, when its last client disconnects, and whenever the bytes appended since the last snapshot exceed `max(COMPACT_AFTER_BYTES, snapshot size)` (1 MiB by default). The second bound keeps compaction cheap for large documents: an N-byte snapshot is rewritten only after at least N bytes of new log. The snapshot goes to a temp file that is then renamed over the log, so a crash mid-compaction leaves either the old log or the new snapshot. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
+
+## Size and memory over long sessions
+
+Yjs garbage-collects deleted content: a run of deleted characters collapses into a tombstone range that records only its ids, not its text. A 10,000-edit session that ends with 1,000 characters snapshots to about 2 KB, against 11 KB with GC off. Four replicas with 10,000 concurrent edits each converge to a snapshot under 16 KB (`packages/sync/test/size.test.ts`). The snapshot a new client downloads therefore tracks the live text, not the edit history.
+
+The remaining growth is in update logs, which store each keystroke as a separate update:
+
+- **Relay:** handled by the size-triggered compaction above. In a room that never empties, 3,000 keystrokes produce over 50 KB of updates, but the log stays under 12 KB (`server/test/hardening.test.ts`).
+- **IndexedDB:** `y-indexeddb` merges its stored updates into one once 500 have accumulated, so the local copy stays bounded too.
+
+The hardening tests also cover two failure modes end to end through the real relay. Four clients make 400 edits each while disconnected, then reconnect. Five clients toggle their connections more than 50 times while editing, with the relay killed and restarted mid-storm. Each run is checked against a reference merge computed in memory without the relay: every client must match it exactly, and so must a client that joins afterwards from a relay restarted with nothing but its disk.
 
 ## Offline persistence
 

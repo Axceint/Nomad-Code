@@ -9,9 +9,11 @@ const Y = require('yjs') as typeof import('yjs')
 /**
  * Append-only update log per document: [u32 length][update bytes]...
  * Every update is appended synchronously as it arrives, so a crash loses nothing that was acknowledged.
- * The log is compacted into a single snapshot when the doc is loaded and when the last client leaves.
+ * The log is compacted into a single snapshot when the doc is loaded, when the last client leaves, and
+ * whenever the bytes appended since the last snapshot exceed max(compactAfterBytes, snapshot size).
+ * The second bound keeps compaction amortized O(1) per byte for large documents.
  */
-export function filePersistence(dir: string) {
+export function filePersistence(dir: string, { compactAfterBytes = 1 << 20 } = {}) {
   fs.mkdirSync(dir, { recursive: true })
   // base64url keeps arbitrary room names from escaping `dir`.
   const fileFor = (docName: string) => path.join(dir, Buffer.from(docName).toString('base64url') + '.ylog')
@@ -20,15 +22,24 @@ export function filePersistence(dir: string) {
     const snapshot = Y.encodeStateAsUpdate(doc)
     const tmp = file + '.tmp'
     fs.writeFileSync(tmp, frame(snapshot))
-    fs.renameSync(tmp, file)
+    fs.renameSync(tmp, file) // atomic: a crash leaves either the old log or the new snapshot
+    return snapshot.length
   }
 
   return {
     bindState(docName: string, doc: import('yjs').Doc) {
       const file = fileFor(docName)
       for (const update of readLog(file)) Y.applyUpdate(doc, update)
-      compact(file, doc)
-      doc.on('update', (update: Uint8Array) => fs.appendFileSync(file, frame(update)))
+      let snapshotBytes = compact(file, doc)
+      let appended = 0
+      doc.on('update', (update: Uint8Array) => {
+        fs.appendFileSync(file, frame(update))
+        appended += 4 + update.length
+        if (appended > Math.max(compactAfterBytes, snapshotBytes)) {
+          snapshotBytes = compact(file, doc)
+          appended = 0
+        }
+      })
     },
     async writeState(docName: string, doc: import('yjs').Doc) {
       compact(fileFor(docName), doc)
