@@ -1,11 +1,28 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { createFile, fileText, filesOf, listFiles, openProject, type FileEntry } from '@nomad/sync'
+import {
+  cleanUser, createFile, fileText, filesOf, listFiles, listPeers, openProject, randomUser, setLocalFile, setLocalUser,
+  type FileEntry, type Peer, type User,
+} from '@nomad/sync'
 import FileTree from './FileTree'
 import Editor from './Editor'
+import PresenceList from './PresenceList'
 
 type Project = ReturnType<typeof openProject>
+
+const USER_KEY = 'nomad:user'
+
+/** One identity per browser profile, reused across projects and reloads. */
+function loadUser(): User {
+  try {
+    const saved = localStorage.getItem(USER_KEY)
+    if (saved) return cleanUser(JSON.parse(saved))
+  } catch {}
+  const user = randomUser()
+  localStorage.setItem(USER_KEY, JSON.stringify(user))
+  return user
+}
 
 export default function Workspace() {
   const [project, setProject] = useState<Project | null>(null)
@@ -13,6 +30,7 @@ export default function Workspace() {
   const [files, setFiles] = useState<FileEntry[]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const [status, setStatus] = useState('connecting')
+  const [peers, setPeers] = useState<Peer[]>([])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -24,8 +42,13 @@ export default function Workspace() {
     // Paths are only set at creation, so a shallow observer is enough (observeDeep would fire per keystroke).
     const refresh = () => setFiles(listFiles(p.doc))
     const onStatus = (e: { status: string }) => setStatus(e.status)
+    const awareness = p.provider.awareness
+    const onPresence = () => setPeers(listPeers(awareness))
     filesMap.observe(refresh)
     p.provider.on('status', onStatus)
+    awareness.on('change', onPresence)
+    setLocalUser(awareness, loadUser())
+    onPresence()
     setRoom(room)
     // Show the editor only once local edits from earlier sessions are loaded, so nobody types onto a stale view.
     p.whenLocalLoaded.then(() => {
@@ -37,18 +60,32 @@ export default function Workspace() {
       alive = false
       filesMap.unobserve(refresh)
       p.provider.off('status', onStatus)
+      awareness.off('change', onPresence)
       p.destroy()
     }
   }, [])
 
+  const current = files.find((f) => f.id === selected) ?? files[0]
+  useEffect(() => {
+    if (project) setLocalFile(project.provider.awareness, current?.id ?? null)
+  }, [project, current?.id])
+
   if (!project) return <p className="loading">Opening project…</p>
 
-  const current = files.find((f) => f.id === selected) ?? files[0]
   const text = current && fileText(project.doc, current.id)
 
   const newFile = () => {
     const path = window.prompt('New file path', 'src/new-file.ts')?.trim().replace(/^\/+/, '')
     if (path) setSelected(createFile(project.doc, path))
+  }
+
+  const rename = () => {
+    const self = peers.find((p) => p.self)
+    const name = window.prompt('Your name', self?.name)?.trim()
+    if (!name || !self) return
+    const user = cleanUser({ name, color: self.color })
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    setLocalUser(project.provider.awareness, user)
   }
 
   return (
@@ -63,6 +100,7 @@ export default function Workspace() {
           <button type="button" onClick={newFile}>+ New</button>
         </div>
         <FileTree files={files} selectedId={current?.id} onSelect={setSelected} />
+        <PresenceList peers={peers} files={files} onRename={rename} />
       </nav>
       <main className="editor-pane">
         {current && text ? (

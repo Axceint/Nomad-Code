@@ -3,12 +3,14 @@ import path from 'node:path'
 import { defineConfig } from '@playwright/test'
 
 export const E2E_RELAY_PORT = 1240
+// Own port, never reused: a different app already listening on 3000 would otherwise be tested by mistake.
+const E2E_WEB_PORT = 3100
 
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: `http://localhost:${E2E_WEB_PORT}`,
     // Use the locally installed Chrome instead of downloading a bundled browser.
     channel: 'chrome',
   },
@@ -20,9 +22,9 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: 'npm run dev',
-      url: 'http://localhost:3000',
-      reuseExistingServer: true,
+      command: `npx next dev -p ${E2E_WEB_PORT}`,
+      url: `http://localhost:${E2E_WEB_PORT}`,
+      reuseExistingServer: false,
       timeout: 120_000,
     },
   ],

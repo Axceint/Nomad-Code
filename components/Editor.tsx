@@ -35,7 +35,11 @@ export default function Editor({ text, awareness, path }: Props) {
         ],
       }),
     })
-    return () => view.destroy()
+    return () => {
+      view.destroy()
+      // Otherwise others keep seeing our caret in the file we just left.
+      awareness.setLocalStateField('cursor', null)
+    }
   }, [text, awareness, path])
 
   return <div className="editor-host" ref={host} />

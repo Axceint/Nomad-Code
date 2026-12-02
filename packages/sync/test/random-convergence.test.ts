@@ -76,7 +76,7 @@ describe('random multi-replica convergence', () => {
         Y.encodeStateVector(docs[0]),
       )
     }
-  })
+  }, 60_000) // CPU-bound: ~5s alone, longer when test files run in parallel
 
   it('same seed reproduces the same document', () => {
     const a = runScenario(42)[0].getText('t').toString()

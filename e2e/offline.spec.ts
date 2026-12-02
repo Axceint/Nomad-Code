@@ -1,26 +1,10 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { E2E_RELAY_PORT } from '../playwright.config'
-
-const RELAY = `ws://localhost:${E2E_RELAY_PORT}`
-
-/** Document text as CodeMirror shows it, minus remote-cursor widgets. */
-function editorText(page: Page) {
-  return page.evaluate(() => {
-    const content = document.querySelector('.cm-content')!.cloneNode(true) as HTMLElement
-    content.querySelectorAll('.cm-ySelectionCaret').forEach((e) => e.remove())
-    return [...content.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n')
-  })
-}
-
-async function typeAtEnd(page: Page, s: string) {
-  await page.locator('.cm-content').click()
-  await page.keyboard.press('Control+End')
-  await page.keyboard.type(s)
-}
+import { editorText, projectUrl, typeAtEnd } from './helpers'
 
 test('offline edits survive a reload and merge on reconnect', async ({ browser }) => {
   const room = `e2e-offline-${Date.now()}`
-  const url = `/?project=${room}&relay=${encodeURIComponent(RELAY)}`
+  const url = projectUrl(room)
 
   // Separate contexts = separate IndexedDB and no shared BroadcastChannel: two independent users.
   const ctxA = await browser.newContext()
