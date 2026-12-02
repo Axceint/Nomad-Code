@@ -1,5 +1,24 @@
 # Design
 
+Nomad Code has three parts: a Next.js front end, a framework-free sync layer in `packages/sync`, and a small relay in `server/`. The sync layer does the real work. The UI renders what it holds, and the relay only forwards and stores updates. I kept React out of the sync layer so I can test it directly and so the editor is a thin shell around it.
+
+## Why CRDTs prevent lost characters
+
+The classic way to lose characters in a collaborative editor is to describe edits by position. "Insert `x` at index 5" means something different once someone else has typed in front of index 5. Last-writer-wins on whole documents is worse still: one person's save replaces the other's. Operational transformation fixes the index problem by rewriting each operation against the ones it raced with. That needs a central server to agree on an order, and gets subtle once peers can be offline for a long time.
+
+Yjs takes a different route. Every inserted character (in practice every run of characters) is an *item* with a globally unique id, `(clientId, clock)`. Each client counts its own clock up, so two clients can never mint the same id. An item doesn't record an index. It records the ids of the neighbors it was typed between, its *left origin* and *right origin*. A delete doesn't remove anything by position either: it marks specific item ids as deleted, and those items stay behind as tombstones.
+
+That's enough to make lost characters impossible:
+
+- **An insert is never overwritten.** Nothing in the protocol replaces an item. The only way a character disappears is an explicit delete of its id. A concurrent insert, even one made in the middle of a range someone else deleted, has a fresh id that isn't in anyone's delete set, so it survives. The two-replica test checks exactly this case: `abcdef`, A deletes `cd` while B inserts `XY` between `b` and `c`, and both end with `abXYef`.
+- **Concurrent inserts at the same spot are ordered deterministically.** When two items share the same left origin, Yjs breaks the tie with a fixed rule based on their origins and client ids. Every replica applies the same rule to the same items and gets the same sequence, so both strings appear, and in the same order everywhere.
+- **Merging doesn't depend on order or repetition.** Applying an update is commutative (any order gives the same result), associative (batching doesn't matter) and idempotent (receiving something twice is a no-op). Updates whose dependencies haven't arrived yet are held back until they have. That's why my relay can be a dumb pipe, why IndexedDB and the network can deliver state in either order, and why a reconnect storm can't corrupt anything.
+- **Sync sends only what's missing.** Each replica summarizes what it has as a *state vector*, the highest clock seen per client. On reconnect the two sides swap state vectors and each sends the other exactly the items it lacks. Hours of offline work go out as a single update, however long the disconnection.
+
+I didn't write a CRDT. All of the above is Yjs. My job was to wire it up so nothing outside Yjs reintroduces the problems it solves: no position-based edits from the editor (the CodeMirror binding turns editor changes into Yjs operations), no last-writer-wins where data lives (see file ids below), no lost updates in storage (see relay persistence and offline persistence), and no undo that touches other people's work.
+
+The convergence tests check the guarantee rather than taking it on trust. `random-convergence.test.ts` runs 1,500 seeded scenarios. Each has 4–8 replicas making random concurrent inserts and deletes, with random partial one-way syncs between rounds, and every replica must end up identical. So must a fresh replica fed every update in reverse order. The hardening tests repeat this through the real relay, with crashes.
+
 ## Document model: one Y.Doc per project
 
 A project is a single `Y.Doc`. It holds one top-level map:
@@ -24,9 +43,11 @@ A `Y.Map` resolves concurrent writes to the same key with last-writer-wins. If f
 
 New projects get a few starter files. If every client created them on first load, two clients joining an empty room at the same time would produce duplicates. Instead, the starter content is built once as a Yjs update authored by the fixed client id `0` with fixed file ids. Every client builds the byte-identical update and applies it at startup. Yjs identifies content by `(clientId, clock)`, so the second and later copies are no-ops. Applying the seed again after users have edited or deleted starter content doesn't bring the old content back.
 
-## Editor binding
+## Editor and client-only loading
 
-The editor is CodeMirror 6, bound to the selected file's `Y.Text` with `y-codemirror.next`. CodeMirror's own `history()` extension is deliberately left out: it records every change to the editor state, including remote ones, so Ctrl+Z would undo other people's typing.
+The editor is CodeMirror 6, bound to the selected file's `Y.Text` with `y-codemirror.next`. CodeMirror's own `history()` extension is deliberately left out: it records every change to the editor state, including remote ones, so Ctrl+Z would undo other people's typing. Undo goes through the scoped `UndoManager` described below.
+
+The workspace component is loaded with `next/dynamic` and `ssr: false`. The `Y.Doc` and both providers are created inside `useEffect`, never at module scope, so nothing touches `WebSocket` or IndexedDB during server rendering.
 
 ## Undo scoping
 
@@ -37,15 +58,43 @@ Every Yjs transaction carries an `origin`. `Y.UndoManager` records a transaction
 - Remote updates are applied with the WebSocket provider as origin, and IndexedDB loads with the persistence object as origin. Neither is tracked, so they never land on the local undo stack.
 - A default `Y.UndoManager` also tracks the `null` origin. That would pick up any update applied without an origin, so the per-user managers don't track it (`createUndoManager` in `packages/sync/src/undo.ts`).
 
-Undoing an insert deletes exactly the items this user created, wherever they now sit and whatever others typed around or inside them. Undoing a delete re-inserts the deleted items at their original CRDT position. If another user already deleted some of my characters, undo doesn't bring them back, and redo restores only what my undo removed. The undo tests in `packages/sync/test/undo.test.ts` pin these cases down, including a seeded run where four users edit, undo and redo concurrently and still converge.
+Because undo works on item ids, not positions, it behaves well around other people's edits:
+
+- Undoing an insert deletes exactly the items this user created, wherever they now sit and whatever others typed around or inside them.
+- Undoing a delete re-inserts the deleted items at their original CRDT position.
+- If another user already deleted some of my characters, undo doesn't bring them back, and redo restores only what my undo removed.
+
+The tests in `packages/sync/test/undo.test.ts` pin these cases down, including a seeded run where four users edit, undo and redo concurrently and still converge. `e2e/undo.spec.ts` checks the same thing through Ctrl+Z in two real browsers.
 
 There's one `UndoManager` per file, kept for the life of the project session, so switching files and back keeps that file's history. Consecutive keystrokes within 500 ms are grouped into one undo step (the `UndoManager` default).
 
-The workspace component is loaded with `next/dynamic` and `ssr: false`. The `Y.Doc` and providers are created inside `useEffect`, so nothing touches `WebSocket` or IndexedDB during server rendering.
+## Presence
+
+Names, colors, cursors and each user's open file travel over the Yjs awareness protocol. That state is ephemeral and never persisted. Everyone shares one awareness instance per project. A cursor is stored as a Yjs relative position, which points at an item id, and the editor draws a remote cursor only when that item belongs to the `Y.Text` it's showing, so cursors never leak into the wrong file. When a user switches files, the editor clears their cursor before unmounting.
+
+Awareness state comes from other clients, so I treat it as untrusted input. Names are trimmed and capped at 40 characters. Colors must be `#rrggbb`, because they end up in style attributes, and anything else falls back to grey.
+
+## Offline persistence
+
+Each browser keeps a full copy of the project in IndexedDB through `y-indexeddb`, in a database named `nomad:<room>`. Every local transaction is written there as it happens. When the page loads, the IndexedDB copy and the relay's state are both just Yjs updates, so they merge regardless of which arrives first. Edits made while offline are in IndexedDB, and on reconnect the WebSocket provider exchanges state vectors with the relay and sends only what the other side is missing.
+
+The provider also listens for the browser's `offline` and `online` events and disconnects or reconnects immediately. Otherwise a socket can stay half-open for a long time after the network drops, and the UI would claim to be connected.
+
+The workspace isn't shown until the IndexedDB copy has loaded, so nobody types into a view that's missing their own earlier offline edits.
+
+`e2e/offline.spec.ts` covers the full flow: user A goes offline and edits while user B keeps editing; A reloads with the relay still unreachable (only IndexedDB can bring the edit back), edits again, then reconnects; both end with identical text containing every edit.
 
 ## Relay persistence
 
-The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. The log is rewritten as a single snapshot (`Y.encodeStateAsUpdate`) when the room is loaded, when its last client disconnects, and whenever the bytes appended since the last snapshot exceed `max(COMPACT_AFTER_BYTES, snapshot size)` (1 MiB by default). The second bound keeps compaction cheap for large documents: an N-byte snapshot is rewritten only after at least N bytes of new log. The snapshot goes to a temp file that is then renamed over the log, so a crash mid-compaction leaves either the old log or the new snapshot. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
+The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. A record cut short by a crash mid-write is skipped on load, and everything before it is intact.
+
+The log is rewritten as a single snapshot (`Y.encodeStateAsUpdate`) at three points:
+
+- when the room is loaded;
+- when its last client disconnects;
+- whenever the bytes appended since the last snapshot exceed `max(COMPACT_AFTER_BYTES, snapshot size)` (1 MiB by default).
+
+The second part of that bound keeps compaction cheap for large documents: an N-byte snapshot is rewritten only after at least N bytes of new log. The snapshot goes to a temp file that is then renamed over the log, so a crash mid-compaction leaves either the old log or the new snapshot. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
 
 ## Size and memory over long sessions
 
@@ -58,20 +107,14 @@ The remaining growth is in update logs, which store each keystroke as a separate
 
 The hardening tests also cover two failure modes end to end through the real relay. Four clients make 400 edits each while disconnected, then reconnect. Five clients toggle their connections more than 50 times while editing, with the relay killed and restarted mid-storm. Each run is checked against a reference merge computed in memory without the relay: every client must match it exactly, and so must a client that joins afterwards from a relay restarted with nothing but its disk.
 
-## Offline persistence
-
-Each browser keeps a full copy of the project in IndexedDB through `y-indexeddb`, in a database named `nomad:<room>`. Every local transaction is written there as it happens. When the page loads, the IndexedDB copy and the relay's state are both just Yjs updates, so they merge regardless of which arrives first. Edits made while offline are in IndexedDB, and on reconnect the WebSocket provider exchanges state vectors with the relay and sends only what the other side is missing.
-
-The provider also listens for the browser's `offline` and `online` events and disconnects or reconnects immediately. Otherwise a socket can stay half-open for a long time after the network drops, and the UI would claim to be connected.
-
-The workspace isn't shown until the IndexedDB copy has loaded, so nobody types into a view that's missing their own earlier offline edits.
-
-`e2e/offline.spec.ts` covers the full flow: user A goes offline and edits while user B keeps editing; A reloads with the relay still unreachable (only IndexedDB can bring the edit back), edits again, then reconnects; both end with identical text containing every edit.
-
 ## Known limitations
 
-- Loading the page while the machine is fully offline needs the app shell cached by a service worker, which isn't there yet. An already-open tab keeps working offline and a reload works as soon as the Next.js server is reachable, even if the relay isn't.
-- IndexedDB writes are asynchronous. Closing the tab within a few milliseconds of a keystroke can drop that keystroke from the local copy if the tab is also offline.
-
-- No rename or delete for files yet.
-- The relay has no authentication: anyone who can reach it can read and write any room.
+- **No access control.** The relay has no authentication or authorization: anyone who can reach it can read and write any project. Names in the presence list are self-declared, so anyone can claim any name.
+- **Remote cursor colors aren't sanitized by the editor binding.** My presence list only accepts `#rrggbb` colors, but `y-codemirror.next` reads the color straight from awareness state into a style attribute when it draws remote cursors. A malicious client could inject CSS there, though not script. Fixing it means drawing cursors myself or patching the binding.
+- **No fully offline cold start.** Loading the page with no network at all needs the app shell cached by a service worker, which isn't there yet. An open tab keeps working offline, and a reload works as soon as the Next.js server is reachable, even while the relay isn't.
+- **A narrow window for the last keystroke.** IndexedDB writes are asynchronous. Closing an offline tab within a few milliseconds of a keystroke can drop that keystroke from the local copy.
+- **Undo history is in memory.** It survives switching files but not reloading the page. The edits themselves are persisted, only the ability to undo them is lost.
+- **Files can't be renamed or deleted yet.** Paths are set at creation. Two files created with the same path both appear in the tree under that name.
+- **The whole project loads at once,** including files nobody has open. Subdocs per file would fix that for very large projects.
+- **Tombstones are never fully reclaimed.** GC drops deleted text but keeps compact id ranges, so a document's metadata grows slowly with its total edit history. It's small in practice (see above), but it doesn't shrink.
+- **One relay process.** The relay keeps each open project in memory and writes to a local disk. Running several relay instances behind a load balancer would need a shared store and pub/sub between them.
