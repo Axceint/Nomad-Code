@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 export { Y }
 export * from './project'
 export * from './provider'
+export * from './awareness-echo'
 export * from './presence'
 export * from './undo'
 export * from './room'

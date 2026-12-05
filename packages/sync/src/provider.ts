@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { stopAwarenessEcho } from './awareness-echo'
 import { WebsocketProvider } from 'y-websocket'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { fileText, seedUpdate } from './project'
@@ -23,6 +24,7 @@ export function openProject({ url, room, token, WebSocketPolyfill, disableBc, pe
   // Load order doesn't matter for correctness: local and relay state are both CRDT updates and merge either way.
   const local = persist ? new IndexeddbPersistence(`nomad:${room}`, doc) : null
   const provider = new WebsocketProvider(url, room, doc, { WebSocketPolyfill, disableBc, params: token ? { token } : undefined })
+  stopAwarenessEcho(provider)
 
   // A socket can sit half-open for a long time after the network drops; follow the browser's own signal.
   const goOffline = () => provider.disconnect()
