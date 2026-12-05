@@ -13,7 +13,9 @@
     "relay": "npm start -w @nomad/server",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "token": "npm run token -w @nomad/server --"
+    "token": "npm run token -w @nomad/server --",
+    "loadtest": "node server/loadtest/run.ts",
+    "loadtest:matrix": "node server/loadtest/matrix.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

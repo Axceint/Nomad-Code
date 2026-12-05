@@ -125,6 +125,10 @@ Things to try:
 4. **Offline and reload.** Stop the relay (Ctrl+C), type in a window, and reload it. Your text is still there, loaded from IndexedDB. Start the relay again and it syncs.
 5. **Per-user undo.** Type something, let someone else type next to it, then press Ctrl+Z. Only your text disappears, in every window. Ctrl+Y or Ctrl+Shift+Z redoes it.
 
+## Load test
+
+`npm run loadtest -- --clients=50 --rooms=1 [--rate=4 --seconds=20 --profile]` drives the relay with simulated typists and reports delivery latency, relay CPU and whether everyone converged. `npm run loadtest:matrix` runs several sizes. Results and what they mean are in DESIGN.md.
+
 ## Tests
 
 ```sh

@@ -144,6 +144,29 @@ The remaining growth is in update logs, which store each keystroke as a separate
 
 The hardening tests also cover two failure modes end to end through the real relay. Four clients make 400 edits each while disconnected, then reconnect. Five clients toggle their connections more than 50 times while editing, with the relay killed and restarted mid-storm. Each run is checked against a reference merge computed in memory without the relay: every client must match it exactly, and so must a client that joins afterwards from a relay restarted with nothing but its disk.
 
+## Load testing and capacity
+
+`npm run loadtest -- --clients=50 --rooms=1` runs the relay in-process and drives it with simulated users spread over worker threads. Each user types about four characters a second with a cursor update per keystroke. Delivery latency is measured by timing a probe value written by one client and observed by another. `npm run loadtest:matrix` runs a list of scenarios in separate processes, and `--profile` attributes the relay's CPU to areas.
+
+The first run found a real bug. y-websocket sends every awareness change back to the server, including cursors it has just received, so each client uploaded N times its own cursor traffic. In a busy room that tripped the per-connection message limit and the relay disconnected honest users. `stopAwarenessEcho` skips changes that arrived from the socket, and a test covers it.
+
+Results on one development machine, loopback, relay and simulated users sharing the CPU (relative figures, not a network benchmark):
+
+| clients | rooms | delivery p50 / p95 / max | relay event loop busy | result |
+|---|---|---|---|---|
+| 10 | 1 | 4.7 / 15.8 / 25 ms | 7% | healthy |
+| 25 | 1 | 11 / 27 / 47 ms | 17% | healthy |
+| 50 | 1 | 45 / 111 / 170 ms | 57% | healthy (one repeat run saturated at 97% busy, so this is the edge) |
+| 75 | 1 | saturated, converges 25 s after typing stops | ~100% | saturated |
+| 100+ | 1 | did not converge within 300 s | | saturated |
+| 400 | 100 | 312 of 400 joined in 60 s | 100% | broken on this machine |
+
+The 400-client run is limited by the machine as much as the relay, since the simulated users compete for the same cores. Treat it as an upper bound on what this setup can test, not a measured capacity.
+
+A profile of the relay at 75 clients in one room puts about 62% of its busy time in socket writes (`writev`), the fan-out of every update and cursor message to every peer. Yjs merging and encoding is about 5% and the on-disk log under 1%. Cost per room grows with the square of its active users, so one busy room is limited by one thread's write rate and many small rooms are limited by total connections.
+
+Where to go next, in order of expected gain: coalesce updates and cursor messages per room per tick so a peer receives one write for several changes, throttle cursor updates to about 10 per second, and run several relay processes with rooms assigned by hashing the project name. Persistence is not the bottleneck.
+
 ## Known limitations
 
 - **The relay address is a build-time setting.** There is no URL parameter for it, since a crafted link could point a visitor's project at someone else's server. The cost is one build per relay address.
