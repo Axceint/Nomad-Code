@@ -49,10 +49,10 @@ export function clients(url: string) {
   const providers: WebsocketProvider[] = []
   return {
     providers,
-    open(room: string) {
+    open(room: string, params?: Record<string, string>) {
       const doc = new Y.Doc()
       // disableBc: same-process clients must talk through the relay, not BroadcastChannel.
-      const provider = new WebsocketProvider(url, room, doc, { WebSocketPolyfill: WebSocket as any, disableBc: true })
+      const provider = new WebsocketProvider(url, room, doc, { WebSocketPolyfill: WebSocket as any, disableBc: true, params })
       providers.push(provider)
       return { doc, provider, text: doc.getText('t') }
     },
@@ -71,3 +71,23 @@ export async function waitFor(cond: () => boolean, ms = 5000, what = 'condition'
 }
 
 export const synced = (p: WebsocketProvider) => waitFor(() => p.synced, 5000, 'sync')
+
+export type SocketResult = { opened: boolean; code: number | null; reason: string; messages: number }
+
+/** A bare socket: connects, optionally sends, and reports how it ended. `holdMs` is how long it stays open. */
+export function rawSocket(baseUrl: string, path: string, send?: (ws: WebSocket) => void, holdMs = 400) {
+  return new Promise<SocketResult>((resolve) => {
+    const ws = new WebSocket(`${baseUrl}/${path}`)
+    ws.binaryType = 'arraybuffer'
+    const result: SocketResult = { opened: false, code: null, reason: '', messages: 0 }
+    ws.onmessage = () => result.messages++
+    ws.onopen = () => {
+      result.opened = true
+      send?.(ws)
+      setTimeout(() => ws.close(), holdMs)
+    }
+    ws.onclose = (e) => resolve({ ...result, code: e.code, reason: e.reason })
+    ws.onerror = () => {}
+    setTimeout(() => resolve(result), 8000)
+  })
+}

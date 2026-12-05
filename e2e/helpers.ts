@@ -1,9 +1,11 @@
 import type { Page } from '@playwright/test'
-import { E2E_RELAY_PORT } from '../playwright.config'
+import { signToken } from '../server/src/auth.ts'
+import { E2E_RELAY_PORT, E2E_SECRET } from '../playwright.config'
 
 export const RELAY = `ws://localhost:${E2E_RELAY_PORT}`
 
-export const projectUrl = (room: string) => `/?project=${room}`
+/** A link with a valid access token, like the ones `npm run token` prints. `query` is extra query-string text. */
+export const projectUrl = (room: string, query = '') => `/?project=${room}${query}#token=${signToken(E2E_SECRET, room, 86_400)}`
 
 /** Document text as CodeMirror shows it, minus remote-cursor widgets. */
 export function editorText(page: Page) {

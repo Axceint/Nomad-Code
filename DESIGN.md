@@ -109,6 +109,30 @@ The second part of that bound keeps compaction cheap for large documents: an N-b
 
 That name comes straight from the connection URL, so it is validated before anything touches the disk: 1–64 characters from `A-Z a-z 0-9 . _ -`, and not `.` or `..` (`packages/sync/src/room.ts`, shared by the app and the relay). Without the length limit, a name of a few hundred characters made the encoded file name too long for the file system, the write threw, and one connection took down the whole relay. Invalid names are refused with close code 1008. Connection setup is also wrapped, so a failure for one project (say its log can't be read) closes that connection and nothing else, and socket errors are handled instead of being left to crash the process. Malformed frames close only the connection that sent them; `server/test/hardening.test.ts` sends garbage and oversized names and checks the relay stays up and other clients are unaffected.
 
+## Access control
+
+The relay can require a signed token per project (`server/src/auth.ts`). A token is `<payload>.<signature>`: the payload names one project and an expiry, and the signature is an HMAC-SHA256 of the payload under the relay's secret. The relay verifies it with a constant-time comparison and keeps no state per token, so there is nothing to look up and nothing to leak.
+
+- **Scope.** A token is valid for exactly one project name, so a link for one project can't open another. It expires, and the relay also cuts an open connection at expiry, so a long-lived tab can't outlive its link.
+- **Checked first.** Authentication happens before the relay creates anything: a refused client gets no data, and no file or in-memory project is made for it.
+- **Weak secrets are refused** at startup (under 32 characters). A short secret could be brute-forced offline from a single token.
+- **Where the token travels.** In the link's fragment (`#token=`), which browsers don't send in HTTP requests, so it stays out of the app server's logs. The app stores it in `localStorage` per project and removes the fragment from the address bar. It does go to the relay as a query parameter on the WebSocket URL, so a reverse proxy in front of the relay can see and log it. The same transport is used by the standard Yjs client, and tokens are short-lived for this reason.
+- **Denial is final for that connection.** The relay closes with code 4401. A retry can't fix a missing or expired token, so the client stops reconnecting instead of hammering the relay, and shows "access denied". Edits made meanwhile stay in IndexedDB and sync later, so denial never discards work.
+- **Open mode is explicit.** With no `RELAY_SECRET` the relay runs open and prints a warning at startup. I kept it for local development; it is not safe anywhere else.
+
+What this is not: there is no user identity. Anyone holding a link has the same access as everyone else with it, and names in the presence list are self-declared. There are no read-only links, and individual links can't be revoked (rotating the secret revokes all of them).
+
+## Limits
+
+Each limit closes only the offending connection and is configurable (see the README). They exist so one client can't exhaust the relay:
+
+- **Message size** (`MAX_MESSAGE_BYTES`, default 8 MiB), enforced by the WebSocket library while the message is received, so an oversized message is never buffered whole. It has to exceed the largest legitimate sync, which is a client's whole offline backlog sent as one update.
+- **Message rate**, a token bucket per connection (100 per second sustained, 300 burst). Typing, cursor movement and sync traffic stay well under it. A flood is cut off after the burst.
+- **Connections**: 20 per address and 500 in total. Behind a proxy every client shares the proxy's address, so `TRUST_PROXY=1` makes the relay count by the last `X-Forwarded-For` entry, the one the proxy itself added. That setting trusts the header, so it must only be on when a proxy really is in front of the relay: otherwise a client could claim any address.
+- **Open projects** (`MAX_ROOMS`, default 1,000). Each open project holds its document in memory. Projects already open keep working at the limit, and a project is freed when its last client leaves.
+
+`server/test/auth.test.ts` checks each of these, and I confirmed each test fails when its guard is removed.
+
 ## Size and memory over long sessions
 
 Yjs garbage-collects deleted content: a run of deleted characters collapses into a tombstone range that records only its ids, not its text. A 10,000-edit session that ends with 1,000 characters snapshots to about 2 KB, against 11 KB with GC off. Four replicas with 10,000 concurrent edits each converge to a snapshot under 16 KB (`packages/sync/test/size.test.ts`). The snapshot a new client downloads therefore tracks the live text, not the edit history.
@@ -123,7 +147,9 @@ The hardening tests also cover two failure modes end to end through the real rel
 ## Known limitations
 
 - **The relay address is a build-time setting.** There is no URL parameter for it, since a crafted link could point a visitor's project at someone else's server. The cost is one build per relay address.
-- **No access control.** The relay has no authentication or authorization: anyone who can reach it can read and write any project. Names in the presence list are self-declared, so anyone can claim any name.
+- **Access is link-based.** Anyone with a valid link has full read and write access. There are no accounts, no read-only links, and no revoking a single link (rotating the secret revokes all). Names in the presence list are self-declared, so anyone can claim any name. A token reaches the relay in the WebSocket URL, which a reverse proxy in front of it could log.
+- **No per-project size cap.** Limits bound each message and each connection's rate, but not how large one project can grow. Someone with a valid link could fill the disk slowly, within the rate limit.
+- **Limits are per relay process.** Counters are in memory, so running several relays would multiply every limit by the number of relays.
 - **Remote cursor colors aren't sanitized by the editor binding.** My presence list only accepts `#rrggbb` colors, but `y-codemirror.next` reads the color straight from awareness state into a style attribute when it draws remote cursors. A malicious client could inject CSS there, though not script. Fixing it means drawing cursors myself or patching the binding.
 - **The first visit needs the network.** The app can only open offline after it has been loaded once online, because that's when the service worker caches it. In dev mode the worker is disabled.
 - **A new deploy can show the old build once.** The shell cache is network-first, so online users always get the current build, but someone who opens the app offline gets whatever was cached last. Cached files from old builds are never evicted (see `public/sw.js`).

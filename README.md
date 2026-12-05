@@ -52,6 +52,40 @@ Then open <http://localhost:3000>. The URL picks the project with `?project=<nam
 | `PORT` | `1234` | Port the relay listens on (all interfaces) |
 | `DATA_DIR` | `server/data` | Where per-project logs are stored |
 | `COMPACT_AFTER_BYTES` | `1048576` | Compact a project's log once this much has been appended (see DESIGN.md) |
+| `RELAY_SECRET` | unset | Signing key for access tokens, at least 32 characters. **Unset means open: anyone who can reach the relay can read and write every project.** See [Access control](#access-control). |
+| `MAX_MESSAGE_BYTES` | `8388608` | Largest single WebSocket message; a bigger one closes that connection |
+| `MESSAGES_PER_SECOND` | `100` | Sustained messages per second per connection |
+| `MESSAGE_BURST` | `300` | Extra messages allowed in a burst on top of the sustained rate |
+| `MAX_CONNECTIONS_PER_IP` | `20` | Simultaneous connections from one address |
+| `MAX_CONNECTIONS` | `500` | Simultaneous connections in total |
+| `MAX_ROOMS` | `1000` | Projects held open at once; projects already open keep working |
+| `TRUST_PROXY` | unset | Set to `1` behind one reverse proxy, so limits count the real client (last `X-Forwarded-For` entry) instead of the proxy |
+
+Over a limit, the relay closes just that connection with code 4429 (1009 for an oversized message) and keeps serving everyone else.
+
+### Access control
+
+Without `RELAY_SECRET` the relay is open, which is fine on your own machine and nowhere else. With it set, a client needs a signed access link for each project. A link grants read and write access to that one project until it expires, and nothing else. There are no accounts.
+
+Generate a secret once and start the relay with it:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"   # prints a secret
+RELAY_SECRET=<that secret> npm run relay
+```
+
+In PowerShell, set the variable first: `$env:RELAY_SECRET = "<that secret>"; npm run relay`.
+
+Mint a link for a project (7 days by default, up to 365), and share it:
+
+```sh
+RELAY_SECRET=<that secret> APP_URL=https://edit.example.com npm run token -- my-team 30
+# https://edit.example.com/?project=my-team#token=eyJy...
+```
+
+`APP_URL` is where the app is served (default `http://localhost:3000`). The token sits in the part of the link after `#`, which browsers never send to the app's server or its logs. The app saves it for that project, removes it from the address bar, and uses it on later visits. When it expires, the relay disconnects the client, the app shows "access denied: edits stay on this device" and stops retrying, and nothing typed is lost: it syncs once the person opens a fresh link.
+
+To revoke every link at once, change `RELAY_SECRET` and restart the relay. There is no way to revoke a single link yet.
 
 ### App settings
 
@@ -81,7 +115,7 @@ npm run build
 npm start          # serves on port 3000, all interfaces
 ```
 
-On each machine, open `http://<your-ip>:3000/?project=demo`. The app finds the relay at `<your-ip>:1234`, so port 1234 needs to be reachable too.
+On each machine, open `http://<your-ip>:3000/?project=demo` (add the `#token=...` part from `npm run token` if the relay has a secret). The app finds the relay at `<your-ip>:1234`, so port 1234 needs to be reachable too.
 
 Things to try:
 

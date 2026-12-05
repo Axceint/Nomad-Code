@@ -9,6 +9,7 @@
     "yjs": "^13.6.33"
   },
   "scripts": {
-    "start": "node src/index.ts"
+    "start": "node src/index.ts",
+    "token": "node src/token.ts"
   }
 }

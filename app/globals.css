@@ -15,6 +15,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .topbar .project { font-weight: 600; }
 .topbar .status { margin-left: auto; color: var(--muted); font-size: 12px; }
 .topbar .status[data-status="connected"] { color: #7fd18b; }
+.topbar .status[data-status="denied"] { color: #e5a06a; }
 
 .sidebar { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 8px 0; }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }

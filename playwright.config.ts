@@ -3,6 +3,8 @@ import path from 'node:path'
 import { defineConfig } from '@playwright/test'
 
 export const E2E_RELAY_PORT = 1240
+// The e2e relay requires access tokens, so every browser test goes through the real auth path.
+export const E2E_SECRET = 'e2e-only-secret-not-used-anywhere-else-0123456789'
 // Own port, never reused: a different app already listening on 3000 would otherwise be tested by mistake.
 const E2E_WEB_PORT = 3100
 
@@ -18,7 +20,7 @@ export default defineConfig({
     {
       command: 'node server/src/index.ts',
       port: E2E_RELAY_PORT,
-      env: { PORT: String(E2E_RELAY_PORT), DATA_DIR: path.join(os.tmpdir(), 'nomad-e2e-relay') },
+      env: { PORT: String(E2E_RELAY_PORT), DATA_DIR: path.join(os.tmpdir(), 'nomad-e2e-relay'), RELAY_SECRET: E2E_SECRET },
       reuseExistingServer: false,
     },
     {
