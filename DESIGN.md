@@ -107,6 +107,8 @@ The log is rewritten as a single snapshot (`Y.encodeStateAsUpdate`) at three poi
 
 The second part of that bound keeps compaction cheap for large documents: an N-byte snapshot is rewritten only after at least N bytes of new log. The snapshot goes to a temp file that is then renamed over the log, so a crash mid-compaction leaves either the old log or the new snapshot. Filenames are the base64url-encoded room name, so a room name can't escape the data directory.
 
+That name comes straight from the connection URL, so it is validated before anything touches the disk: 1–64 characters from `A-Z a-z 0-9 . _ -`, and not `.` or `..` (`packages/sync/src/room.ts`, shared by the app and the relay). Without the length limit, a name of a few hundred characters made the encoded file name too long for the file system, the write threw, and one connection took down the whole relay. Invalid names are refused with close code 1008. Connection setup is also wrapped, so a failure for one project (say its log can't be read) closes that connection and nothing else, and socket errors are handled instead of being left to crash the process. Malformed frames close only the connection that sent them; `server/test/hardening.test.ts` sends garbage and oversized names and checks the relay stays up and other clients are unaffected.
+
 ## Size and memory over long sessions
 
 Yjs garbage-collects deleted content: a run of deleted characters collapses into a tombstone range that records only its ids, not its text. A 10,000-edit session that ends with 1,000 characters snapshots to about 2 KB, against 11 KB with GC off. Four replicas with 10,000 concurrent edits each converge to a snapshot under 16 KB (`packages/sync/test/size.test.ts`). The snapshot a new client downloads therefore tracks the live text, not the edit history.
@@ -120,6 +122,7 @@ The hardening tests also cover two failure modes end to end through the real rel
 
 ## Known limitations
 
+- **The relay address is a build-time setting.** There is no URL parameter for it, since a crafted link could point a visitor's project at someone else's server. The cost is one build per relay address.
 - **No access control.** The relay has no authentication or authorization: anyone who can reach it can read and write any project. Names in the presence list are self-declared, so anyone can claim any name.
 - **Remote cursor colors aren't sanitized by the editor binding.** My presence list only accepts `#rrggbb` colors, but `y-codemirror.next` reads the color straight from awareness state into a style attribute when it draws remote cursors. A malicious client could inject CSS there, though not script. Fixing it means drawing cursors myself or patching the binding.
 - **The first visit needs the network.** The app can only open offline after it has been loaded once online, because that's when the service worker caches it. In dev mode the worker is disabled.

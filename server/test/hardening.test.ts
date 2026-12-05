@@ -148,3 +148,71 @@ describe('hardening: relay log compaction', () => {
     expect(fresh.text.toString()).toBe('abcdefghij'.repeat(300))
   }, 60_000)
 })
+
+describe('hardening: hostile input', () => {
+  const relay = relayProcess()
+  const net = clients(relay.url)
+  beforeAll(() => relay.start())
+  afterEach(() => net.destroyAll())
+  afterAll(() => relay.dispose())
+
+  const httpUrl = relay.url.replace('ws:', 'http:')
+  const alive = () => fetch(httpUrl).then((r) => r.status, () => 'dead')
+
+  /** Raw socket to an arbitrary path; resolves with how it ended. */
+  function rawSocket(path: string, send?: (ws: WebSocket) => void) {
+    return new Promise<{ opened: boolean; code: number | null }>((resolve) => {
+      const ws = new WebSocket(`${relay.url}/${path}`)
+      let opened = false
+      const done = (code: number | null) => resolve({ opened, code })
+      ws.onopen = () => {
+        opened = true
+        send?.(ws)
+        setTimeout(() => ws.close(), 300)
+      }
+      ws.onclose = (e) => done(e.code)
+      ws.onerror = () => {}
+      setTimeout(() => done(null), 3000)
+    })
+  }
+
+  it.each([
+    ['300 characters', 'a'.repeat(300)],
+    ['65 characters', 'a'.repeat(65)],
+    ['path traversal', '..%2F..%2Fescape'],
+    ['spaces and symbols', 'bad%20name%22'],
+    ['empty', ''],
+  ])('a %s project name is refused and the relay keeps running', async (_label, room) => {
+    const result = await rawSocket(room)
+    expect(result.code).toBe(1008)
+    expect(await alive()).toBe(200)
+    expect(fs.readdirSync(relay.dataDir)).toEqual([]) // nothing was created on disk
+  })
+
+  it('a refused connection does not disturb a legitimate one', async () => {
+    const good = net.open('still-works')
+    await synced(good.provider)
+    await rawSocket('x'.repeat(500))
+    good.text.insert(0, 'ok')
+    const peer = net.open('still-works')
+    await synced(peer.provider)
+    await waitFor(() => peer.text.toString() === 'ok', 5000, 'peer sees text')
+    expect(await alive()).toBe(200)
+  })
+
+  it('malformed frames close that connection only', async () => {
+    const good = net.open('garbage-room')
+    await synced(good.provider)
+    good.text.insert(0, 'before')
+    await rawSocket('garbage-room', (ws) => {
+      ws.send(new Uint8Array([255, 255, 255, 255, 1, 2, 3]))
+      ws.send(new Uint8Array([0, 0, 200, 1]))
+      ws.send('not binary at all')
+    })
+    expect(await alive()).toBe(200)
+    good.text.insert(good.text.length, '+after')
+    const peer = net.open('garbage-room')
+    await synced(peer.provider)
+    await waitFor(() => peer.text.toString() === 'before+after', 5000, 'text intact after garbage')
+  })
+})

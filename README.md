@@ -43,7 +43,7 @@ npm run relay   # ws://localhost:1234, data in server/data/
 npm run dev     # http://localhost:3000
 ```
 
-Then open <http://localhost:3000>. The URL picks the project with `?project=<name>` (default `demo`). Every new project starts with the same few files.
+Then open <http://localhost:3000>. The URL picks the project with `?project=<name>` (default `demo`). Names are 1–64 letters, digits, dots, dashes or underscores; anything else is refused. Every new project starts with the same few files.
 
 ### Relay settings
 
@@ -55,7 +55,15 @@ Then open <http://localhost:3000>. The URL picks the project with `?project=<nam
 
 ### App settings
 
-By default the app connects to the relay at `ws://<page hostname>:1234`. To point it somewhere else, set `NEXT_PUBLIC_RELAY_URL` at build time, or add `?relay=ws://host:port` to the page URL.
+By default the app connects to the relay on port 1234 of the same host: `ws://<hostname>:1234`, or `wss://<hostname>:1234` when the page is served over HTTPS. To use a different address, set `NEXT_PUBLIC_RELAY_URL` when you build the app. It's a build-time setting on purpose: there is no URL parameter for it, because a crafted link could then send a visitor's project to someone else's server.
+
+```sh
+NEXT_PUBLIC_RELAY_URL=wss://edit.example.com/relay npm run build
+```
+
+### Serving over HTTPS
+
+Browsers refuse plain `ws://` connections from an HTTPS page, so a deployed app needs `wss://`. The relay itself speaks plain WebSocket. Put a reverse proxy that terminates TLS in front of both, and build the app with `NEXT_PUBLIC_RELAY_URL` pointing at the proxy. The proxy must forward WebSocket upgrades. Also note that service workers, and with them offline start, only work on HTTPS or `localhost`.
 
 ## Demo with four clients
 

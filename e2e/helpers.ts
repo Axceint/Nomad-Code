@@ -3,7 +3,7 @@ import { E2E_RELAY_PORT } from '../playwright.config'
 
 export const RELAY = `ws://localhost:${E2E_RELAY_PORT}`
 
-export const projectUrl = (room: string) => `/?project=${room}&relay=${encodeURIComponent(RELAY)}`
+export const projectUrl = (room: string) => `/?project=${room}`
 
 /** Document text as CodeMirror shows it, minus remote-cursor widgets. */
 export function editorText(page: Page) {

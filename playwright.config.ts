@@ -24,6 +24,8 @@ export default defineConfig({
     {
       // Production build: the service worker only registers outside dev mode.
       command: `npx next build && npx next start -p ${E2E_WEB_PORT}`,
+      // The relay address is baked in at build time; the app has no URL parameter for it.
+      env: { NEXT_PUBLIC_RELAY_URL: `ws://localhost:${E2E_RELAY_PORT}` },
       url: `http://localhost:${E2E_WEB_PORT}`,
       reuseExistingServer: false,
       timeout: 240_000,

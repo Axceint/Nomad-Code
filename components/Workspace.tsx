@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import {
-  cleanUser, createFile, fileText, filesOf, listFiles, listPeers, openProject, randomUser, setLocalFile, setLocalUser,
+  cleanUser, createFile, fileText, filesOf, isValidRoom, listFiles, listPeers, openProject, randomUser, resolveRelayUrl,
+  setLocalFile, setLocalUser,
   type FileEntry, type Peer, type User,
 } from '@nomad/sync'
 import FileTree from './FileTree'
@@ -32,11 +33,12 @@ export default function Workspace() {
   const [selected, setSelected] = useState<string | null>(null)
   const [status, setStatus] = useState('connecting')
   const [peers, setPeers] = useState<Peer[]>([])
+  const [badRoom, setBadRoom] = useState<string | null>(null)
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    const room = params.get('project') || 'demo'
-    const url = params.get('relay') || process.env.NEXT_PUBLIC_RELAY_URL || `ws://${location.hostname}:1234`
+    const room = new URLSearchParams(location.search).get('project') || 'demo'
+    if (!isValidRoom(room)) return setBadRoom(room)
+    const url = resolveRelayUrl(location, process.env.NEXT_PUBLIC_RELAY_URL)
     const p = openProject({ url, room })
     let alive = true
     const filesMap = filesOf(p.doc)
@@ -72,6 +74,13 @@ export default function Workspace() {
     if (project) setLocalFile(project.provider.awareness, current?.id ?? null)
   }, [project, current?.id])
 
+  if (badRoom !== null) {
+    return (
+      <p className="empty" role="alert">
+        “{badRoom.slice(0, 40)}” isn’t a valid project name. Use 1–64 letters, digits, dots, dashes or underscores, for example <code>?project=my-team</code>.
+      </p>
+    )
+  }
   if (!project) return <p className="loading">Opening project…</p>
 
   const text = current && fileText(project.doc, current.id)
