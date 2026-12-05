@@ -22,10 +22,11 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: `npx next dev -p ${E2E_WEB_PORT}`,
+      // Production build: the service worker only registers outside dev mode.
+      command: `npx next build && npx next start -p ${E2E_WEB_PORT}`,
       url: `http://localhost:${E2E_WEB_PORT}`,
       reuseExistingServer: false,
-      timeout: 120_000,
+      timeout: 240_000,
     },
   ],
 })

@@ -20,7 +20,7 @@ browser ── Next.js app (app/, components/)
 | `app/`, `components/` | Next.js App Router UI: file tree, CodeMirror 6 editor, presence list |
 | `packages/sync/` | The sync layer. Framework-free, so it's tested directly with Vitest |
 | `server/` | The relay. Rebroadcasts updates between clients and persists each project to disk |
-| `e2e/` | Playwright tests that drive real browsers (offline, presence, undo) |
+| `e2e/` | Playwright tests that drive real browsers (offline, cold start, presence, undo) |
 
 ## Requirements
 
@@ -79,7 +79,7 @@ Things to try:
 
 1. **Live editing.** Type in one window and watch the others. Remote cursors show the user's name and color, and the **Online** list in the sidebar shows who is in which file. Click your own name to rename yourself.
 2. **Concurrent edits.** Type in the same line from two windows at once. Every character from both survives.
-3. **Offline.** In one window, open DevTools → Network → set throttling to **Offline**. The status in the top right changes to `disconnected`. Keep typing there while others type too, then switch back to **No throttling**. Within a second or two everyone sees the merged text.
+3. **Offline.** Load the app once while online. After that it opens with no network at all, because a service worker caches it (production builds only: `npm run build && npm start`). In one window, open DevTools → Network → set throttling to **Offline**. The status in the top right changes to `disconnected`. Keep typing there while others type too, then switch back to **No throttling**. Within a second or two everyone sees the merged text.
 4. **Offline and reload.** Stop the relay (Ctrl+C), type in a window, and reload it. Your text is still there, loaded from IndexedDB. Start the relay again and it syncs.
 5. **Per-user undo.** Type something, let someone else type next to it, then press Ctrl+Z. Only your text disappears, in every window. Ctrl+Y or Ctrl+Shift+Z redoes it.
 
@@ -87,7 +87,7 @@ Things to try:
 
 ```sh
 npm test           # Vitest: sync layer and relay (about 5 s)
-npm run test:e2e   # Playwright: offline, presence and undo in real Chrome
+npm run test:e2e   # Playwright: offline, cold start, presence and undo in real Chrome
 ```
 
 `npm test` covers:
@@ -99,4 +99,4 @@ npm run test:e2e   # Playwright: offline, presence and undo in real Chrome
 - `server/test/relay.test.ts`: convergence through the relay, late joiners, crash recovery from the on-disk log, and compaction
 - `server/test/hardening.test.ts`: four clients making 400 edits each offline, a reconnect storm with a relay crash in the middle, and log compaction in a busy room
 
-`npm run test:e2e` starts its own relay on port 1240 and its own Next.js dev server on port 3100, so it doesn't interfere with anything you have running. It uses your installed Chrome instead of downloading a browser. Each test opens two browser profiles and the tests run in parallel. On a machine short on memory, Chrome can fail with `Target crashed`; run `npm run test:e2e -- --workers=1` instead.
+`npm run test:e2e` starts its own relay on port 1240 and builds and serves a production copy of the app on port 3100, because the offline service worker only runs in production builds. The first run takes a minute longer for the build. The build writes to `.next/`, so stop `npm run dev` before running it. It uses your installed Chrome instead of downloading a browser. Each test opens two browser profiles and the tests run in parallel. On a machine short on memory, Chrome can fail with `Target crashed`; run `npm run test:e2e -- --workers=1` instead.

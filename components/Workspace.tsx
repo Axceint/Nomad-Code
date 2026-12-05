@@ -8,6 +8,7 @@ import {
 import FileTree from './FileTree'
 import Editor from './Editor'
 import PresenceList from './PresenceList'
+import { registerOfflineShell } from './offlineShell'
 
 type Project = ReturnType<typeof openProject>
 
@@ -56,6 +57,7 @@ export default function Workspace() {
       refresh()
       setProject(p)
     })
+    registerOfflineShell()
     return () => {
       alive = false
       filesMap.unobserve(refresh)

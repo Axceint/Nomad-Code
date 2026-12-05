@@ -84,6 +84,17 @@ The workspace isn't shown until the IndexedDB copy has loaded, so nobody types i
 
 `e2e/offline.spec.ts` covers the full flow: user A goes offline and edits while user B keeps editing; A reloads with the relay still unreachable (only IndexedDB can bring the edit back), edits again, then reconnects; both end with identical text containing every edit.
 
+### Opening the app with no network
+
+Offline editing only helps if the app itself opens offline. A hand-written service worker (`public/sw.js`) caches the app shell. It is registered from the workspace component after the editor has mounted, in production builds only: dev chunks change on every save, and in dev the code unregisters any worker left over from a production run.
+
+- **Strategy:** network-first for same-origin GET requests. Online users always get the current build; the cache answers only when the network fails. Pages are cached by path, because every page is the same static shell and the project is chosen by the `?project=` query string.
+- **Filling the cache:** on a first visit, everything loads before the worker controls the page, so none of it passes through the worker's fetch handler. Once the worker is active, the page sends it the list of same-origin URLs it loaded (from `performance.getEntriesByType('resource')`) and the worker caches them.
+- **Scope:** only same-origin GET requests. The WebSocket and all project data are untouched. Data lives in IndexedDB, so a cold start offline loads the shell from the cache and the project from IndexedDB, then syncs when the network returns.
+- **Failure handling:** a failed cache write never breaks a response, and a failed registration leaves the editor working as before, without the offline cold start.
+
+`e2e/offline-shell.spec.ts` covers it: load online and type, wait for the worker to cache the shell, then cut the network entirely (the app server and the relay), reload, and check that the editor opens with the earlier text. It then types more, restores the network, and a second user sees everything.
+
 ## Relay persistence
 
 The relay (`server/`) uses y-websocket's server utilities. Each room has an append-only log on disk: every update is appended synchronously as it arrives, so a relay crash loses nothing the relay had received. A record cut short by a crash mid-write is skipped on load, and everything before it is intact.
@@ -111,7 +122,8 @@ The hardening tests also cover two failure modes end to end through the real rel
 
 - **No access control.** The relay has no authentication or authorization: anyone who can reach it can read and write any project. Names in the presence list are self-declared, so anyone can claim any name.
 - **Remote cursor colors aren't sanitized by the editor binding.** My presence list only accepts `#rrggbb` colors, but `y-codemirror.next` reads the color straight from awareness state into a style attribute when it draws remote cursors. A malicious client could inject CSS there, though not script. Fixing it means drawing cursors myself or patching the binding.
-- **No fully offline cold start.** Loading the page with no network at all needs the app shell cached by a service worker, which isn't there yet. An open tab keeps working offline, and a reload works as soon as the Next.js server is reachable, even while the relay isn't.
+- **The first visit needs the network.** The app can only open offline after it has been loaded once online, because that's when the service worker caches it. In dev mode the worker is disabled.
+- **A new deploy can show the old build once.** The shell cache is network-first, so online users always get the current build, but someone who opens the app offline gets whatever was cached last. Cached files from old builds are never evicted (see `public/sw.js`).
 - **A narrow window for the last keystroke.** IndexedDB writes are asynchronous. Closing an offline tab within a few milliseconds of a keystroke can drop that keystroke from the local copy.
 - **Undo history is in memory.** It survives switching files but not reloading the page. The edits themselves are persisted, only the ability to undo them is lost.
 - **Files can't be renamed or deleted yet.** Paths are set at creation. Two files created with the same path both appear in the tree under that name.
