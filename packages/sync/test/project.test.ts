@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Y, createFile, fileText, listFiles, seedUpdate, syncInto } from '../src/index'
+import { Y, cleanPath, createFile, deleteFile, fileText, listFiles, onFilesChange, renameFile, seedUpdate, syncInto } from '../src/index'
 
 function replica(id: number) {
   const d = new Y.Doc()
@@ -39,6 +39,55 @@ describe('project file model', () => {
       expect(files.map((f) => f.path)).toEqual(['notes.txt', 'notes.txt'])
       expect(files.map((f) => fileText(d, f.id)!.toString()).sort()).toEqual(['from A', 'from B'])
     }
+  })
+
+  it('a rename keeps the file id and its text; concurrent renames agree on one path', () => {
+    const a = replica(1)
+    const b = replica(2)
+    const id = createFile(a, 'old.ts', 'body')
+    syncInto(a, b)
+    renameFile(a, id, 'from-a.ts')
+    renameFile(b, id, 'from-b.ts')
+    fileText(b, id)!.insert(0, 'edited ')
+    syncInto(a, b)
+    syncInto(b, a)
+    expect(listFiles(a)).toEqual(listFiles(b))
+    expect(listFiles(a)).toHaveLength(1)
+    expect(['from-a.ts', 'from-b.ts']).toContain(listFiles(a)[0].path)
+    expect(fileText(a, id)!.toString()).toBe('edited body')
+  })
+
+  it('a delete removes the file everywhere, and its text is garbage-collected', () => {
+    const a = replica(1)
+    const b = replica(2)
+    const id = createFile(a, 'secret.env', 'TOKEN=' + 'x'.repeat(5000))
+    syncInto(a, b)
+    deleteFile(b, id)
+    syncInto(b, a)
+    for (const d of [a, b]) expect(listFiles(d)).toEqual([])
+    expect(Y.encodeStateAsUpdate(a).length).toBeLessThan(200)
+  })
+
+  it('file listeners fire on create, rename and delete, not on typing', () => {
+    const d = replica(1)
+    let calls = 0
+    const stop = onFilesChange(d, () => calls++)
+    const id = createFile(d, 'a.ts')
+    fileText(d, id)!.insert(0, 'typing')
+    expect(calls).toBe(1)
+    renameFile(d, id, 'b.ts')
+    expect(calls).toBe(2)
+    deleteFile(d, id)
+    expect(calls).toBe(3)
+    stop()
+    createFile(d, 'c.ts')
+    expect(calls).toBe(3)
+  })
+
+  it('cleanPath normalizes slashes and spaces and refuses unusable paths', () => {
+    expect(cleanPath(' /src//app/ index.ts/ ')).toBe('src/app/index.ts')
+    expect(cleanPath('README.md')).toBe('README.md')
+    for (const bad of ['', '  ', '///', 'a\nb', 'x'.repeat(201)]) expect(cleanPath(bad)).toBeNull()
   })
 
   it('concurrent edits to different files stay in their own file', () => {

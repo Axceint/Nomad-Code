@@ -3,7 +3,8 @@ import type { Awareness } from 'y-protocols/awareness'
 export type User = { name: string; color: string }
 export type Peer = User & { clientId: number; fileId: string | null; self: boolean }
 
-export const PALETTE = ['#e06c75', '#e5c07b', '#98c379', '#56b6c2', '#61afef', '#c678dd', '#d19a66', '#be5046']
+// Mid-tone colors: each holds white text at 4.5:1 (cursor name flags) and stays visible on light and dark editors.
+export const PALETTE = ['#c4352d', '#b2560f', '#23804a', '#137485', '#2f5fc4', '#7a45c8', '#b23370', '#6b6a1f']
 const FALLBACK_COLOR = '#8a909c'
 const MAX_NAME = 40
 
@@ -24,6 +25,23 @@ export function cleanUser(raw: unknown): User {
 export function setLocalUser(awareness: Awareness, user: User) {
   const clean = cleanUser(user)
   awareness.setLocalStateField('user', { ...clean, colorLight: clean.color + '33' })
+}
+
+/**
+ * Clean every remote state as it arrives. y-codemirror.next copies a remote user's `color` and
+ * `colorLight` straight into style attributes when it draws their cursor, so unchecked values would let
+ * anyone inject CSS into everyone's editor. Call before anything else listens to `awareness` (the editor
+ * does, later): listeners run in order, so later ones only ever see cleaned states.
+ */
+export function cleanRemoteStates(awareness: Awareness) {
+  awareness.on('change', ({ added, updated }: { added: number[]; updated: number[] }) => {
+    for (const id of [...added, ...updated]) {
+      const state = awareness.states.get(id)
+      if (id === awareness.clientID || !state) continue
+      const user = cleanUser(state.user)
+      awareness.states.set(id, { ...state, user: { ...user, colorLight: user.color + '33' } })
+    }
+  })
 }
 
 /** Publish which file we have open, so others can see where everyone is. */

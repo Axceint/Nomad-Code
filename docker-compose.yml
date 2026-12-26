@@ -1,0 +1,36 @@
+# Relay and app together:  RELAY_SECRET=$(openssl rand -base64 32) docker compose up -d --build
+# Mint a link:             docker compose exec -e APP_URL=https://code.example.com relay node server/src/token.ts my-team 30
+# Put both behind a TLS-terminating proxy in production; see README, "Serving over HTTPS".
+services:
+  relay:
+    build: { context: ., target: relay }
+    environment:
+      RELAY_SECRET: ${RELAY_SECRET:?set RELAY_SECRET to a random string of at least 32 characters}
+      # Set TRUST_PROXY=1 only when a reverse proxy is the sole way to reach the relay.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+    volumes:
+      - relay-data:/data
+    ports:
+      - "1234:1234"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        # Empty: the app connects to port 1234 on whatever host serves it.
+        NEXT_PUBLIC_RELAY_URL: ${NEXT_PUBLIC_RELAY_URL:-}
+    environment:
+      # Optional GitHub connection; see README, "Connecting GitHub".
+      RELAY_SECRET: ${RELAY_SECRET}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  relay-data:

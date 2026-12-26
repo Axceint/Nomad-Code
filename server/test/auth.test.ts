@@ -1,11 +1,15 @@
 import fs from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { signToken } from '../src/auth.ts'
+import { openProject } from '../../packages/sync/src/index'
 import { clients, rawSocket, relayProcess, synced, waitFor } from './helpers'
 
 const SECRET = 'relay-test-secret-0123456789-abcdefghij'
 const token = (room: string, ttl = 3600, now = Date.now()) => signToken(SECRET, room, ttl, now)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** The real app client, minus IndexedDB. */
+const app = (url: string, room: string, tok?: string) =>
+  openProject({ url, room, token: tok, persist: false, disableBc: true, WebSocketPolyfill: WebSocket })
 
 describe('authentication', () => {
   const relay = relayProcess({ RELAY_SECRET: SECRET })
@@ -45,6 +49,14 @@ describe('authentication', () => {
     expect(intruder.code).toBe(4401)
   })
 
+  it('an open relay still refuses GitHub projects, whose code may be private', async () => {
+    const open = relayProcess()
+    await open.start()
+    expect((await rawSocket(open.url, 'gh-123')).code).toBe(4401)
+    expect((await rawSocket(open.url, 'gh-notes')).code).not.toBe(4401)
+    await open.dispose()
+  })
+
   it('a client with a bad token is told so (close code 4401) and never syncs', async () => {
     const c = net.open('auth-client', { token: 'bad' })
     const closed = new Promise<number>((resolve) => c.provider.on('connection-close', (e: CloseEvent | null) => resolve(e?.code ?? -1)))
@@ -52,6 +64,31 @@ describe('authentication', () => {
     c.provider.disconnect() // what the app does, so it does not retry forever
     c.text.insert(0, 'still editable locally')
     expect(c.provider.synced).toBe(false)
+  })
+
+  it('the app sends its token in the subprotocol header, never in the URL', async () => {
+    const a = app(relay.url, 'header-room', token('header-room'))
+    const b = app(relay.url, 'header-room', token('header-room'))
+    try {
+      await Promise.all([synced(a.provider), synced(b.provider)])
+      expect(a.provider.url).not.toContain('token')
+      expect(a.provider.ws?.protocol).toBe('nomad')
+      a.doc.getText('t').insert(0, 'via header')
+      await waitFor(() => b.doc.getText('t').toString() === 'via header', 5000, 'b sees a')
+    } finally {
+      a.destroy()
+      b.destroy()
+    }
+  })
+
+  it('the app stops retrying when refused, and says why', async () => {
+    const p = app(relay.url, 'refused-room', token('another-room'))
+    try {
+      await waitFor(() => p.refused === 'unauthorized', 5000, 'refusal')
+      expect(p.provider.shouldConnect).toBe(false)
+    } finally {
+      p.destroy()
+    }
   })
 
   it('a connection is cut when its token expires', async () => {
@@ -164,6 +201,42 @@ describe('limits', () => {
       await synced(peer.provider)
       await waitFor(() => peer.text.length === 30_000, 5000, 'legit data intact')
       expect(await fetch(relay.url.replace('ws:', 'http:')).then((x) => x.status)).toBe(200)
+    })
+  })
+
+  describe('project size', () => {
+    const relay = relayProcess({ MAX_PROJECT_BYTES: '20000' })
+    beforeAll(() => relay.start())
+    afterAll(() => relay.dispose())
+
+    it('a full project refuses new content with 4413, but can still be read and trimmed', async () => {
+      const writer = app(relay.url, 'full-room')
+      const reader = app(relay.url, 'full-room')
+      const text = (p: ReturnType<typeof app>) => p.doc.getText('t')
+      try {
+        await Promise.all([synced(writer.provider), synced(reader.provider)])
+        text(writer).insert(0, 'x'.repeat(30_000)) // the write that crosses the limit is still accepted
+        await waitFor(() => text(reader).length === 30_000, 5000, 'reader sees the big edit')
+
+        text(writer).insert(0, 'y')
+        await waitFor(() => writer.refused === 'full', 5000, 'writer refused')
+        await sleep(300)
+        expect(text(reader).length).toBe(30_000)
+        expect(reader.provider.wsconnected).toBe(true) // reading is not writing
+
+        text(reader).delete(0, 10_000) // deleting adds no content, so it goes through
+        const late = app(relay.url, 'full-room')
+        try {
+          await synced(late.provider)
+          await waitFor(() => text(late).length === 20_000, 5000, 'delete reached the relay')
+          expect(text(late).toString()).not.toContain('y')
+        } finally {
+          late.destroy()
+        }
+      } finally {
+        writer.destroy()
+        reader.destroy()
+      }
     })
   })
 

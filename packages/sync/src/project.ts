@@ -25,6 +25,40 @@ export function createFile(doc: Y.Doc, path: string, content = '', id = randomId
   return id
 }
 
+export const MAX_PATH = 200
+
+/**
+ * A path as typed by a user: segments trimmed, empty ones and leading or trailing slashes dropped.
+ * Null when nothing usable is left, or it is too long or contains control characters.
+ */
+export function cleanPath(raw: string): string | null {
+  const path = raw.split('/').map((s) => s.trim()).filter(Boolean).join('/')
+  return path && path.length <= MAX_PATH && !/[\u0000-\u001f\u007f]/.test(path) ? path : null
+}
+
+/** Concurrent renames of one file resolve to the same single path everywhere (last writer wins). */
+export function renameFile(doc: Y.Doc, id: string, path: string) {
+  filesOf(doc).get(id)?.set('path', path)
+}
+
+/**
+ * Removes the file for everyone, and lets Yjs garbage-collect its text. Edits someone makes to it
+ * while offline are dropped when they reconnect, as there is no file left to put them in.
+ */
+export function deleteFile(doc: Y.Doc, id: string) {
+  filesOf(doc).delete(id)
+}
+
+/** Calls `cb` when files are added, renamed or deleted, but not on every keystroke inside one. */
+export function onFilesChange(doc: Y.Doc, cb: () => void): () => void {
+  const files = filesOf(doc)
+  const handler = (events: Array<Y.YEvent<any>>) => {
+    if (events.some((e) => e.target instanceof Y.Map)) cb()
+  }
+  files.observeDeep(handler)
+  return () => files.unobserveDeep(handler)
+}
+
 export function listFiles(doc: Y.Doc): FileEntry[] {
   const out: FileEntry[] = []
   filesOf(doc).forEach((entry, id) => out.push({ id, path: String(entry.get('path')) }))
