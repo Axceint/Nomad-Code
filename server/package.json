@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "lib0": "^0.2.121",
     "ws": "^8.23.1",
     "y-websocket": "^2.1.0",
     "yjs": "^13.6.33"
   },
   "scripts": {
-    "start": "node src/index.ts",
-    "token": "node src/token.ts"
+    "start": "node --env-file-if-exists=../.env.local src/index.ts",
+    "token": "node --env-file-if-exists=../.env.local src/token.ts"
   }
 }

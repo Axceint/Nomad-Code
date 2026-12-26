@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+node_modules
+.next
+server/data
+data
+test-results
+playwright-report
+coverage
+*.tsbuildinfo
+.env
+.env*.local

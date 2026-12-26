@@ -17,13 +17,15 @@ export function filePersistence(dir: string, { compactAfterBytes = 1 << 20 } = {
   fs.mkdirSync(dir, { recursive: true })
   // base64url keeps arbitrary room names from escaping `dir`.
   const fileFor = (docName: string) => path.join(dir, Buffer.from(docName).toString('base64url') + '.ylog')
+  // Bytes on disk per open document: the last snapshot plus everything appended since.
+  const sizes = new Map<string, number>()
 
   const compact = (file: string, doc: import('yjs').Doc) => {
     const snapshot = Y.encodeStateAsUpdate(doc)
     const tmp = file + '.tmp'
     fs.writeFileSync(tmp, frame(snapshot))
     fs.renameSync(tmp, file) // atomic: a crash leaves either the old log or the new snapshot
-    return snapshot.length
+    return snapshot.length + 4
   }
 
   return {
@@ -32,6 +34,7 @@ export function filePersistence(dir: string, { compactAfterBytes = 1 << 20 } = {
       for (const update of readLog(file)) Y.applyUpdate(doc, update)
       let snapshotBytes = compact(file, doc)
       let appended = 0
+      sizes.set(docName, snapshotBytes)
       doc.on('update', (update: Uint8Array) => {
         fs.appendFileSync(file, frame(update))
         appended += 4 + update.length
@@ -39,11 +42,16 @@ export function filePersistence(dir: string, { compactAfterBytes = 1 << 20 } = {
           snapshotBytes = compact(file, doc)
           appended = 0
         }
+        sizes.set(docName, snapshotBytes + appended)
       })
     },
     async writeState(docName: string, doc: import('yjs').Doc) {
+      // Called when the last client leaves, just before the document is dropped from memory.
       compact(fileFor(docName), doc)
+      sizes.delete(docName)
     },
+    /** Size on disk of an open document's log, which compaction keeps under about twice the document itself. */
+    bytes: (docName: string) => sizes.get(docName) ?? 0,
   }
 }
 

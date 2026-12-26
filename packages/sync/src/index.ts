@@ -7,6 +7,7 @@ export * from './awareness-echo'
 export * from './presence'
 export * from './undo'
 export * from './room'
+export * from './repo'
 export * from './token'
 
 /** Apply every update `from` has that `to` lacks. */

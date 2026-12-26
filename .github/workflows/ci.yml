@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      # GitHub's Ubuntu runners ship Google Chrome, which the Playwright config uses.
+      - run: npm run test:e2e -- --workers=1
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target relay -t nomad-relay .
+      - run: docker build --target web -t nomad-web .
+      - name: Relay image starts and answers
+        run: |
+          docker run -d --name relay -p 1234:1234 -e RELAY_SECRET=ci-only-secret-0123456789-abcdefghijkl nomad-relay
+          for i in $(seq 1 20); do curl -fs localhost:1234 && exit 0; sleep 1; done
+          docker logs relay; exit 1
